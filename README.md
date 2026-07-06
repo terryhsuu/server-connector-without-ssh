@@ -198,6 +198,18 @@ crontab -e
 
 ---
 
+## Stopping background processes
+
+When started manually with `&`, remember to kill the processes when done:
+
+```bash
+pkill -f agent_server.py
+pkill -f tailscaled
+pkill -f bore
+```
+
+---
+
 ## Protocol reference
 
 All messages use a simple framing protocol over TLS:
