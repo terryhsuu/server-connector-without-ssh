@@ -176,24 +176,39 @@ The client will abort the connection if the fingerprint doesn't match.
 
 ## Auto-start on the remote server (no root required)
 
-Add to crontab so everything restarts after a reboot:
+Store the token in a file so crontab can read it without embedding it in plaintext:
 
 ```bash
-crontab -e
+echo "<your_token>" > ~/.agent_token
+chmod 600 ~/.agent_token
 ```
 
-**With Tailscale (no root):**
+Then set the crontab (use absolute paths — crontab doesn't expand `~`):
 
-```
-@reboot /home/<user>/tailscaled --tun=userspace-networking --state=~/.tailscale.state --socket=~/.tailscale.sock >> /tmp/tailscaled.log 2>&1
-@reboot sleep 5 && export AGENT_TOKEN=<your_token>; python3 /home/<user>/server-agent/agent_server.py --host 0.0.0.0 >> /tmp/agent.log 2>&1
+```bash
+(crontab -l 2>/dev/null; cat << 'EOF'
+@reboot /home/<user>/tailscaled --tun=userspace-networking --state=/home/<user>/.tailscale.state --socket=/home/<user>/.tailscale.sock >> /tmp/tailscaled.log 2>&1
+@reboot sleep 10 && export AGENT_TOKEN=$(cat /home/<user>/.agent_token); python3 /home/<user>/server-agent/agent_server.py --host 0.0.0.0 >> /tmp/agent.log 2>&1
+EOF
+) | crontab -
 ```
 
-**With bore:**
+Verify:
 
+```bash
+crontab -l
 ```
-@reboot export AGENT_TOKEN=<your_token>; python3 /home/<user>/server-agent/agent_server.py --host 127.0.0.1 >> /tmp/agent.log 2>&1
-@reboot sleep 5 && /home/<user>/bore local 7373 --to bore.pub >> /tmp/bore.log 2>&1
+
+Logs after reboot: `/tmp/tailscaled.log` and `/tmp/agent.log`.
+
+**With bore (alternative):**
+
+```bash
+(crontab -l 2>/dev/null; cat << 'EOF'
+@reboot sleep 5 && export AGENT_TOKEN=$(cat /home/<user>/.agent_token); python3 /home/<user>/server-agent/agent_server.py --host 127.0.0.1 >> /tmp/agent.log 2>&1
+@reboot sleep 10 && /home/<user>/bore local 7373 --to bore.pub >> /tmp/bore.log 2>&1
+EOF
+) | crontab -
 ```
 
 ---
