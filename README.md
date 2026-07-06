@@ -12,13 +12,19 @@ Built with Python stdlib only. No `pip install` required on either end.
 [laptop]  client.py  ──TLS──▶  agent_server.py  [remote server]
 ```
 
-If the remote server is behind a firewall (e.g. a university server), use [bore](https://github.com/ekzhang/bore) as a relay:
+If the remote server is behind a firewall, there are two options:
+
+**Option A — Tailscale (recommended):** join both machines to the same Tailscale network and connect directly via the Tailscale IP. No relay, no open ports.
+
+```
+[laptop]  client.py  ──Tailscale──▶  agent_server.py  [remote server]
+```
+
+**Option B — bore relay:** both sides make outbound connections to a relay server, so no inbound port needs to be opened.
 
 ```
 [laptop]  client.py  ──TCP──▶  bore.pub  ◀──TCP──  bore + agent_server.py  [remote server]
 ```
-
-Both sides make outbound connections to bore.pub, so no inbound port needs to be opened.
 
 ---
 
@@ -61,7 +67,57 @@ python3 client.py --host <server_ip> --port 7373
 
 ---
 
-### Via bore relay (server is behind a firewall)
+### Via Tailscale (recommended for firewall situations)
+
+Tailscale creates a private mesh network between your devices. Once both machines are on the same Tailscale network, they can reach each other directly with no relay and no open ports.
+
+**Step 1 — Install Tailscale on the remote server.**
+
+If you have root:
+```bash
+curl -fsSL https://tailscale.com/install.sh | sh
+sudo tailscale up
+```
+
+If you have no root (userspace networking mode):
+```bash
+# check architecture: uname -m  →  x86_64 or aarch64
+curl -fsSL https://pkgs.tailscale.com/stable/tailscale_latest_amd64.tgz | tar -xz --strip-components=1 -C ~/
+# (replace amd64 with arm64 for aarch64)
+
+~/tailscaled --tun=userspace-networking \
+    --state=~/.tailscale.state \
+    --socket=~/.tailscale.sock &
+
+~/tailscale --socket=~/.tailscale.sock up
+# open the printed URL in a browser to authenticate
+```
+
+**Step 2 — Install Tailscale on your laptop** (if not already): https://tailscale.com/download
+
+**Step 3 — Get the server's Tailscale IP:**
+
+```bash
+~/tailscale --socket=~/.tailscale.sock ip   # prints 100.x.x.x
+```
+
+**Step 4 — Start the agent and connect:**
+
+On the remote server:
+```bash
+export AGENT_TOKEN=<your_token>
+python3 ~/server-agent/agent_server.py --host 0.0.0.0 --port 7373 &
+```
+
+On your laptop:
+```bash
+export AGENT_TOKEN=<your_token>
+python3 client.py --host 100.x.x.x --port 7373
+```
+
+---
+
+### Via bore relay (alternative when Tailscale is not available)
 
 This is the recommended setup when you cannot open inbound ports on the server.
 
@@ -120,21 +176,23 @@ The client will abort the connection if the fingerprint doesn't match.
 
 ## Auto-start on the remote server (no root required)
 
-Add to crontab so the agent restarts after a reboot:
+Add to crontab so everything restarts after a reboot:
 
 ```bash
 crontab -e
 ```
 
-Add this line:
+**With Tailscale (no root):**
+
+```
+@reboot /home/<user>/tailscaled --tun=userspace-networking --state=~/.tailscale.state --socket=~/.tailscale.sock >> /tmp/tailscaled.log 2>&1
+@reboot sleep 5 && export AGENT_TOKEN=<your_token>; python3 /home/<user>/server-agent/agent_server.py --host 0.0.0.0 >> /tmp/agent.log 2>&1
+```
+
+**With bore:**
 
 ```
 @reboot export AGENT_TOKEN=<your_token>; python3 /home/<user>/server-agent/agent_server.py --host 127.0.0.1 >> /tmp/agent.log 2>&1
-```
-
-For the bore tunnel, add a second line:
-
-```
 @reboot sleep 5 && /home/<user>/bore local 7373 --to bore.pub >> /tmp/bore.log 2>&1
 ```
 
