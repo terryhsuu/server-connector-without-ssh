@@ -101,7 +101,55 @@ curl -fsSL https://pkgs.tailscale.com/stable/tailscale_latest_amd64.tgz | tar -x
 ~/tailscale --socket=~/.tailscale.sock ip   # prints 100.x.x.x
 ```
 
-**Step 4 — Start the agent and connect:**
+**Step 4a — SSH over Tailscale (replaces the Python scripts entirely)**
+
+If the server has no sshd, run one on a non-privileged port — no root needed:
+
+```bash
+# Generate host keys
+mkdir ~/.ssh-server
+ssh-keygen -t ed25519 -f ~/.ssh-server/ssh_host_ed25519_key -N ""
+
+# Write sshd_config
+cat > ~/.ssh-server/sshd_config << 'EOF'
+Port 2222
+HostKey /home/<user>/.ssh-server/ssh_host_ed25519_key
+PidFile /home/<user>/.ssh-server/sshd.pid
+AuthorizedKeysFile .ssh/authorized_keys
+PasswordAuthentication no
+UsePAM no
+Subsystem sftp /usr/lib/openssh/sftp-server
+EOF
+
+# Start sshd
+/usr/sbin/sshd -f ~/.ssh-server/sshd_config
+```
+
+Make sure your laptop's public key (`~/.ssh/id_ed25519.pub`) is in `~/.ssh/authorized_keys` on the server:
+
+```bash
+echo "ssh-ed25519 AAAA..." >> ~/.ssh/authorized_keys
+chmod 600 ~/.ssh/authorized_keys
+```
+
+Connect from your laptop:
+
+```bash
+ssh -p 2222 <user>@100.x.x.x
+```
+
+For VS Code Remote SSH, add to `~/.ssh/config` on your laptop:
+
+```
+Host mew
+    HostName 100.x.x.x
+    User <user>
+    Port 2222
+```
+
+Then connect via VS Code → Remote Explorer → SSH.
+
+**Step 4b — agent_server.py over Tailscale (if you prefer the Python client)**
 
 On the remote server:
 ```bash
@@ -184,6 +232,18 @@ chmod 600 ~/.agent_token
 ```
 
 Then set the crontab (use absolute paths — crontab doesn't expand `~`):
+
+**With Tailscale + SSH:**
+
+```bash
+(crontab -l 2>/dev/null; cat << 'EOF'
+@reboot /home/<user>/tailscaled --tun=userspace-networking --state=/home/<user>/.tailscale.state --socket=/home/<user>/.tailscale.sock >> /tmp/tailscaled.log 2>&1
+@reboot sleep 5 && /usr/sbin/sshd -f /home/<user>/.ssh-server/sshd_config >> /tmp/sshd.log 2>&1
+EOF
+) | crontab -
+```
+
+**With Tailscale + agent_server.py:**
 
 ```bash
 (crontab -l 2>/dev/null; cat << 'EOF'
