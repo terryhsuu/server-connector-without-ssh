@@ -18,6 +18,7 @@ import ssl
 import socket
 import struct
 import json
+import select
 import signal
 import tty
 import termios
@@ -145,6 +146,9 @@ def main():
         reader.start()
 
         while not stop_flag.is_set():
+            r, _, _ = select.select([fd], [], [], 0.05)
+            if not r:
+                continue
             try:
                 data = os.read(fd, 1024)
             except OSError:
