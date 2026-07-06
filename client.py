@@ -84,6 +84,7 @@ def main():
 
     print(f'[*] Connecting to {args.host}:{args.port} ...')
     raw_sock = socket.create_connection((args.host, args.port), timeout=10)
+    raw_sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     tls_sock = ctx.wrap_socket(raw_sock, server_hostname=args.host)
 
     if args.fingerprint:

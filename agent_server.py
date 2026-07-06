@@ -164,6 +164,7 @@ def main():
         while True:
             try:
                 conn, addr = ssock.accept()
+                conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             except ssl.SSLError as e:
                 print(f"[!] TLS handshake failed: {e}")
                 continue
