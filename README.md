@@ -22,15 +22,22 @@ sudo tailscale up
 curl -fsSL https://pkgs.tailscale.com/stable/tailscale_latest_amd64.tgz | tar -xz --strip-components=1 -C ~/
 # (replace amd64 with arm64 for aarch64)
 
-nohup ~/tailscaled --tun=userspace-networking \
-    --state=~/.tailscale.state \
-    --socket=~/.tailscale.sock >> /tmp/tailscaled.log 2>&1 &
+nohup /home/<user>/tailscaled --tun=userspace-networking \
+    --state=/home/<user>/.tailscale.state \
+    --socket=/home/<user>/.tailscale.sock >> /tmp/tailscaled.log 2>&1 &
 
-~/tailscale --socket=~/.tailscale.sock up
+/home/<user>/tailscale --socket=/home/<user>/.tailscale.sock up
 # Open the printed URL in a browser to authenticate
 ```
 
 > **Why `nohup`?** Processes started with `&` are children of the current shell and will be killed when the SSH session ends. `nohup` detaches the process so it survives disconnects.
+
+> **Use absolute paths, not `~`.** Bash happens to expand `~` inside `--flag=~/...` values, but `/bin/sh` (what cron uses) does not. If any of these commands ever run under a non-expanding shell, you'll end up with a literal directory named `~` in your home dir (e.g. `~/~/.tailscale.state`) instead of `~/.tailscale.state`, and the crontab job below — which uses absolute paths — will silently point at a different, unauthenticated state file. Always spell out `/home/<user>/...` in `--state=` and `--socket=`. If you suspect this already happened, check with `ls -la ~/'~'`.
+
+> **Alias for convenience.** Add to `~/.bashrc` so you don't need to type `--socket=` every time:
+> ```bash
+> alias tailscale='/home/<user>/tailscale --socket=/home/<user>/.tailscale.sock'
+> ```
 
 ### 2. Install Tailscale on your laptop
 
@@ -42,7 +49,9 @@ Download from https://tailscale.com/download, then sign in with the same account
 ~/tailscale --socket=~/.tailscale.sock ip   # prints 100.x.x.x
 ```
 
-### 4. Run sshd on a non-privileged port (no root needed)
+### 4. Check whether sshd is already running
+
+The server may already have a system sshd running (check with `ss -tlnp | grep sshd` or `sudo grep -i "^Port" /etc/ssh/sshd_config`). If so, just use its existing port — no need to set anything up. Only fall back to a non-privileged sshd of your own if no sshd is reachable:
 
 ```bash
 mkdir ~/.ssh-server
@@ -70,7 +79,7 @@ chmod 600 ~/.ssh/authorized_keys
 ### 5. Connect
 
 ```bash
-ssh -p 2222 <user>@100.x.x.x
+ssh -p <port> <user>@100.x.x.x
 ```
 
 **VS Code Remote SSH** — add to `~/.ssh/config` on your laptop:
@@ -78,7 +87,7 @@ ssh -p 2222 <user>@100.x.x.x
 Host mew
     HostName 100.x.x.x
     User <user>
-    Port 2222
+    Port <port>
 ```
 
 ---
@@ -176,10 +185,11 @@ Set the crontab — **use absolute paths**, crontab does not expand `~`:
 ```bash
 (crontab -l 2>/dev/null; cat << 'EOF'
 @reboot /home/<user>/tailscaled --tun=userspace-networking --state=/home/<user>/.tailscale.state --socket=/home/<user>/.tailscale.sock >> /tmp/tailscaled.log 2>&1
-@reboot sleep 5 && /usr/sbin/sshd -f /home/<user>/.ssh-server/sshd_config >> /tmp/sshd.log 2>&1
 EOF
 ) | crontab -
 ```
+
+Only add the `sshd -f /home/<user>/.ssh-server/sshd_config` line too if you're using the non-privileged sshd fallback from step 4 above (not needed if a system sshd is already running).
 
 **Tailscale + agent_server.py:**
 ```bash
@@ -202,6 +212,12 @@ EOF
 Verify: `crontab -l`
 
 Logs: `/tmp/tailscaled.log`, `/tmp/sshd.log`, `/tmp/agent.log`, `/tmp/bore.log`
+
+**No need to re-run `tailscale up` after reboot.** `tailscale up` authenticates the node and writes the resulting node key + prefs into the state file. As long as `@reboot` starts `tailscaled` pointed at that same `--state=` path, it reads the existing key on startup and reconnects on its own — `tailscale up` is only needed for the initial auth or to change settings. The easiest way to confirm the whole chain works is to actually reboot and then run `tailscale status`.
+
+**Disable key expiry.** Tailscale node keys expire after ~180 days by default; when that happens the node drops off and needs `tailscale up` again manually, which defeats the point of `@reboot`. In the Tailscale admin console: **Machines → your host → ⋯ → Disable key expiry**.
+
+**Cron doesn't restart crashed processes.** `@reboot` only runs once at boot — if `tailscaled` or `agent_server.py` dies afterward, cron won't bring it back. Fine for a "start once" setup; if you want auto-restart on crash, use a systemd user service instead.
 
 ---
 
